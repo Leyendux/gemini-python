@@ -2,6 +2,10 @@ import asyncio
 import sys
 from playwright.async_api import async_playwright
 
+# Forzar salida en UTF-8 en consolas Windows para evitar errores con emojis y tildes
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8')
+
 async def chat_loop(page):
     print("\n" + "="*70)
     print("🤖 ¡CONECTADO CON ÉXITO A GEMINI WEB EN MODO INVITADO!")
@@ -41,21 +45,37 @@ async def chat_loop(page):
                 current_count = await page.locator(message_selector).count()
                 if current_count >= target_count:
                     break
-                await asyncio.sleep(0.5)
-                
-            # Esperar a que el texto termine de cambiar (completar streaming de respuesta)
-            last_text = ""
-            while True:
-                await asyncio.sleep(0.8)
-                current_text = await page.locator(message_selector).last.inner_text()
-                # Si el texto es igual al anterior y no está vacío, asumimos que terminó de escribir
-                if current_text == last_text and current_text.strip() != "":
-                    break
-                last_text = current_text
-                
-            # Limpiar la línea de "Pensando..." y mostrar la respuesta
+                await asyncio.sleep(0.1)
+            
+            # Limpiar la línea de "Pensando..." y preparar para el streaming
             print(" " * 30, end="\r")
-            print(f"Gemini 🤖:\n{last_text.strip()}")
+            print("Gemini 🤖: ", end="", flush=True)
+            
+            printed_len = 0
+            no_change_count = 0
+            
+            # Bucle de streaming en tiempo real
+            while True:
+                await asyncio.sleep(0.1)
+                current_text = (await page.locator(message_selector).last.inner_text()).strip()
+                
+                if len(current_text) > printed_len:
+                    new_chunk = current_text[printed_len:]
+                    print(new_chunk, end="", flush=True)
+                    printed_len = len(current_text)
+                    no_change_count = 0
+                else:
+                    if printed_len > 0:
+                        no_change_count += 1
+                        # 1.2 segundos sin cambios = terminación del streaming
+                        if no_change_count > 12:
+                            break
+                    else:
+                        no_change_count += 1
+                        if no_change_count > 150:  # 15 segundos de timeout para el primer token
+                            print("[Timeout esperando respuesta]")
+                            break
+            print()  # Salto de línea final al terminar la respuesta
             
         except KeyboardInterrupt:
             print("\n¡Hasta luego!")
